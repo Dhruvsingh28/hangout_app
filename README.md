@@ -1,35 +1,34 @@
 # Hangouts
 
-Take-home for PRAiGO: a feed of campus hangouts starting in the next few hours, a way to start one, and join/leave with live spots.
+My take-home for PRAiGO. It has a feed of campus hangouts starting in the next few hours, a screen to start one, and join/leave with the spots count updating as you tap.
 
-Built with Flutter and Riverpod. Data is stored on the device; there is no backend.
+Flutter + Riverpod. Everything is saved on the device, there is no backend.
 
 ## Run it
 
 Needs Flutter 3.47 or newer (Dart 3.13).
 
-```bash
+
 flutter pub get
 flutter run
-```
 
-The repo has the Android runner only. For iOS, run `flutter create --platforms=ios .` once and then `flutter run`.
+I only committed the Android runner. For iOS, run `flutter create --platforms=ios .` once and then `flutter run`.
 
-The first launch loads a set of sample hangouts with start times relative to now, so the feed always has something in it, including one full hangout and one with a single spot left. The app runs as one fixed student (there is no sign-in).
+On first launch the app loads some sample hangouts with start times relative to now, so the feed is never empty. One of them is full and one has a single spot left, so you can try both cases straight away. There is no sign-in, the app runs as one fixed student.
 
 ```bash
-flutter test       # 38 tests
+flutter test      # 38 tests
 flutter analyze
 ```
 
 ## What's in it
 
-- **Feed**: hangouts starting in the next 6 hours, soonest first. Each card shows the title, place, start time (as "in 20 min" and as a clock time), who is hosting, how many are going and how many spots are left. The labels count down while the screen is open and a hangout drops off when it starts. Pull to refresh.
-- **Start a hangout**: title, place, start time and number of people. Start time is a row of presets (in 15 min, 30 min, 1 hr, 2 hr) with a time picker for anything else.
-- **Join and leave**: one tap on the card. The spots count and the button change immediately. A full hangout shows a disabled "Full" button, and the rule is checked again when the join is saved.
-- One column on phones, two on tablets and landscape phones, three on wide screens.
+- **Feed**: hangouts starting in the next 6 hours, soonest first. Each card has the title, place, start time ("in 20 min" plus the clock time), the host, how many are going and how many spots are left. The times count down while the screen is open, and a hangout drops off the feed once it starts. Pull to refresh works.
+- **Start a hangout**: title, place, start time and number of people. For the time there are quick presets (15 min, 30 min, 1 hr, 2 hr) and a time picker if you want something else.
+- **Join and leave**: one tap on the card. The count and the button change immediately. A full hangout shows a disabled "Full" button, and the rule is checked again when the join is saved.
+- Layout is one column on phones, two on tablets and landscape, three on wide screens.
 
-## How the code is laid out
+## Code structure
 
 ```
 lib/
@@ -51,55 +50,65 @@ lib/
 test/
 ```
 
-It is MVVM: view → view model → repository. Views only read providers and call view model methods. The view model is an `AsyncNotifier<List<Hangout>>`. The repository is an interface, so the storage behind it can change without touching anything above.
+I used MVVM: view → view model → repository. Views only read providers and call view model methods. The view model is an `AsyncNotifier<List<Hangout>>`. The repository is an interface, so local storage can be swapped for Supabase later without changing the layers above it.
 
 ### Join logic
 
-The rules are two methods on the model, `Hangout.join` and `Hangout.leave`. They return a new hangout or throw a `HangoutException` that says why not: full, already in, already started, host can't leave.
+The rules are in two methods on the model, `Hangout.join` and `Hangout.leave`. They either return a new hangout or throw a `HangoutException` with the reason (full, already in, already started, host can't leave).
 
-Those methods are called in two places:
+These get called in two places:
 
-1. **The view model** applies the change to the list first and saves second. That is why the count moves the moment you tap. If the rule rejects the change, nothing is touched and nothing is saved. If the save fails, that one hangout goes back to how it was. A second tap on the same card while a save is in flight is ignored.
-2. **The repository** applies the same method to the saved copy, not to what the screen had. On one device the two can't disagree. With a real backend they can (two people tapping the last spot), and this is where the second person gets refused.
+1. **View model.** It updates the list first and saves after, which is why the count moves as soon as you tap. If the rule rejects the change, nothing is updated or saved. If the save fails, only that hangout is put back. A second tap on the same card while the save is still running is ignored.
+2. **Repository.** It runs the same method again on the saved copy, not on what the screen had. On a single device both will always agree. With a real backend they won't always (two people tapping the last spot), and this is the check that refuses the second person.
 
 ### State
 
 - `hangoutsViewModelProvider` holds everything that has been fetched.
 - `nowProvider` ticks every 30 seconds.
-- `upcomingHangoutsProvider` combines the two into what the feed shows: not started, within the next 6 hours.
+- `upcomingHangoutsProvider` combines these two into what the feed shows: not started yet and within the next 6 hours.
 
-The clock, the current user and the repository are all providers, so tests replace them with fixed values.
+The clock, the current user and the repository are all providers, so in tests I replace them with fixed values.
 
 ### Tests
 
-- `hangout_model_test.dart`: the join and leave rules, and the create form's validation.
-- `hangouts_view_model_test.dart`: spots change before the save finishes, a full hangout can't be joined, a refused save is undone, a double tap is ignored, the feed window.
+- `hangout_model_test.dart`: join and leave rules, and validation of the create form.
+- `hangouts_view_model_test.dart`: spots change before the save finishes, a full hangout can't be joined, a refused save is undone, a double tap is ignored, and the feed window.
 - `local_hangouts_repository_test.dart`: joins survive a restart, the saved copy decides who gets the last spot, started hangouts drop out.
-- `hangouts_view_test.dart`: join and leave on the card, the disabled Full button, posting a hangout, and the feed and form laid out at five screen sizes from a small phone with large text up to desktop.
+- `hangouts_view_test.dart`: join and leave on the card, the disabled Full button, posting a hangout, and the feed and form at five screen sizes (small phone with large text up to desktop).
 
 ### Shortcuts I took
 
-- **No Supabase.** `LocalHangoutsRepository` keeps JSON in SharedPreferences and waits 350 ms per call so loading states and the instant update are visible. A Supabase version would implement `HangoutsRepository`. The join would have to be a single database function that checks the count and inserts in one step, and the feed would subscribe to changes instead of pulling.
-- **Rollback restores the old copy.** With a server, a refused join means my copy was stale, so I would refetch that hangout instead.
-- **Sample data comes back** whenever nothing saved is still upcoming. Good for a demo, wrong for a real app.
-- **Manrope is fetched by `google_fonts`** on first launch. Offline, the app falls back to the system font. I would bundle the font before shipping.
+- **No Supabase.** I skipped the bonus. `LocalHangoutsRepository` keeps JSON in SharedPreferences. I added a 350 ms delay to each call so you can actually see the loading state and the instant update. A Supabase version would implement `HangoutsRepository`. The join would need to be a single database function that checks the count and inserts in one step, and the feed would subscribe to changes instead of pulling.
+- **Rollback just restores the old copy.** With a server, a refused join means my copy was stale, so I would refetch that hangout instead.
+- **Sample data comes back** whenever nothing saved is still upcoming. That's fine for a demo but wrong for a real app.
+- **Manrope is fetched by `google_fonts`** on first launch. Offline, the app falls back to the system font. I'd bundle the font before shipping.
+
+## What I'd improve in the UI/UX
+
+I didn't spend much time on the UI/UX. The brief was mostly about structure, state and the join logic, so that is where my time went. The screens are clean but plain. If I continued with this, these are the things I'd pick up:
+
+- **Avatars or characters for users.** Give every student a small character, so a card shows faces instead of only "3 going".
+- **A more Gen-Z look.** Right now it's a safe theme with Manrope. For a college crowd I'd use bolder colours, a more playful font and a small animation when you join.
+- **Add to Google Calendar** after joining, so the hangout doesn't get forgotten.
+- **Friends.** Add friends and see which hangouts they are joining.
+- **Invites.** Share a hangout link on WhatsApp or Instagram, or invite specific friends directly.
+- Smaller things like a reminder before the start and a map pin for the place.
+- and many more such things.
 
 ## Product note
 
-**Who the first screen is for.** A student who has a free hour right now and would rather not spend it alone. The joiner, not the host. That decided most of the feed: it is sorted by what starts soonest, the time reads "in 20 min" because that is how the decision gets made, and a card answers what, where, how soon and is there room without opening anything. Joining is one tap from the feed, with no detail screen in between. Hosting comes second but has to be quick, so the form is four inputs and the time is a preset.
+**Who the first screen is for.** A student who has a free hour right now and doesn't want to spend it alone. So I built the feed for the person joining, not the host. That's why it is sorted by what starts soonest and the time says "in 20 min", since that's what you actually check before deciding. A card tells you what, where, how soon and whether there's room, and you can join from the feed itself without opening a detail screen. Hosting comes second, but it still needs to be quick, so the form has only four inputs and the time is a preset.
 
 **What I left out on purpose.**
 
 - Sign-in and profiles. The app runs as one student.
-- Who else is going. A real version needs names and faces, since "3 going" means much more when one of them is a friend. With mock users it would be decoration.
-- Chat, comments and a hangout detail screen.
-- Categories, search, filters and a map. A campus is small, and in week one the feed is short enough to read top to bottom.
-- Notifications and reminders.
-- Editing or cancelling a hangout, a host stepping down, and a waitlist for full hangouts.
-- A backend and live updates across devices.
+- Who else is going. A real version needs names and faces(awatars), because "3 going" means a lot more when one of them is your friend. With mock users it would only be decoration.
+- Chat, comments and a detail screen.
+- Categories, search, filters and a map. A campus is small, and in the first week the feed will be short enough to just scroll.
+- Notifications, editing or cancelling a hangout, and a waitlist.
 
-**One number for the first week: the share of hangouts that get at least one join before they start.** The host takes the social risk. A hangout nobody joins is someone sitting alone at the canteen, and that person does not post a second time. Hosts are the supply, and without posts the feed is empty and nobody else has a reason to open the app. Installs and daily opens can look healthy while this number shows the product is not working. It is also easy to measure from day one, with one row per hangout.
+**One number I'd watch in the first week:** how many hangouts get at least one join before they start, as a share of all hangouts posted. The host is the one taking the social risk. If nobody joins, that person is sitting alone at the canteen, and they probably won't post again. If hosts stop posting, the feed is empty and nobody has a reason to open the app. Installs and daily opens could look fine while this is going badly. It's also easy to track from day one, one row per hangout.
 
-**Biggest risk: no-shows.** Joining costs one tap, so "5 of 5 going" can mean two people turn up, while others saw "Full" and went elsewhere. Spots left is the number the whole feed is built on. Once students stop believing it, they stop trusting the feed.
+**Biggest risk: no-shows.** Joining is one tap, so "5 of 5 going" might mean only two people actually turn up, and meanwhile others saw "Full" and went somewhere else. The feed depends on the spots count being true. If students stop believing it, they stop using the feed.
 
-The one change I would make is a "Still coming?" check about ten minutes before the start. One tap confirms. A spot that is not confirmed by the start time goes back on the feed, and the host sees the confirmed count rather than the joined count. I would not add ratings or penalties yet. I picked no-shows over safety because safety has a reasonable starting answer on a campus (college email sign-in, public places), and no-shows have none unless the product does something about them.
+The one change I'd make is a "Still coming?" check around ten minutes before the start, confirmed with one tap. Any spot not confirmed by the start time goes back on the feed, and the host sees the confirmed count instead of the joined count. I wouldn't add ratings or penalties yet. I picked no-shows over safety because safety has a decent starting answer on a campus (college email sign-in, meeting in public places), while no-shows don't get solved unless the product does something about them.
